@@ -36,6 +36,7 @@ from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
 
 import admin_routes  # noqa: E402
 import archive  # noqa: E402
+import blocks  # noqa: E402
 import auth_routes  # noqa: E402
 import call_routes  # noqa: E402
 import devices  # noqa: E402
@@ -235,6 +236,7 @@ app.include_router(groups.router)
 app.include_router(web_sessions.router)
 app.include_router(reactions.router)
 app.include_router(archive.router)
+app.include_router(blocks.router)
 app.include_router(calllog.router)
 # Couples: pairing, anniversary, nicknames, mood, "Our story" (see couple_routes.py)
 app.include_router(couple_routes.router)

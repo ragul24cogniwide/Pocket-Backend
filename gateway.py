@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 
 from fastapi import WebSocket, WebSocketDisconnect
-from sqlalchemy import or_, select, update
+from sqlalchemy import false, func, or_, select, update
 
 from auth import (
     user_from_token,
@@ -19,6 +19,7 @@ from models import Message, User
 from sync_service import (
     record_conversation_change,
 )
+import blocks
 import devices
 import groups
 import web_sessions
@@ -44,6 +45,13 @@ from messaging import (
 logger = logging.getLogger("Main")
 
 router = APIRouter()
+
+
+async def typing_blocked(sender_id: str, receiver_id: str) -> bool:
+    """Typing isn't shown between people when either one blocked the other (blocks.py)."""
+    async with async_session_factory() as db:
+        return await blocks.has_blocked(db, receiver_id, sender_id) or await blocks.has_blocked(db, sender_id, receiver_id)
+
 
 # -----------------------------------------------------------------------------
 # Real-Time WebSocket Gateway
@@ -225,7 +233,7 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str):
                 receiver_id = data.get("receiver_id")
                 if is_group_id(receiver_id):
                     asyncio.create_task(groups.relay_typing(user_id, receiver_id, frame_type == "typing_start"))
-                elif receiver_id:
+                elif receiver_id and not await typing_blocked(user_id, receiver_id):
                     typing_frame = {
                         "type": frame_type,
                         "data": {
@@ -290,6 +298,8 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str):
                                 Message.sender_id == sender_id,
                                 Message.receiver_id == user_id,
                                 Message.status != "READ",
+                                # Never blue ticks for messages hidden for me (from someone I blocked)
+                                ~func.coalesce(Message.hidden_for_receiver, false()),
                             )
                         )
                         unread_rows = unread_res.all()

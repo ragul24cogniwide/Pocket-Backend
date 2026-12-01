@@ -30,6 +30,7 @@ from schemas import (
     CallOfferRequest,
     CallRejectRequest,
 )
+import blocks
 import calllog
 from fastapi import APIRouter
 import base64
@@ -180,6 +181,7 @@ def caller_card(user: Optional[User], fallback_id: str) -> dict:
 
 
 CALL_NOT_ALLOWED = "You can call people in your contacts, and anyone who has messaged or called you."
+CALL_UNAVAILABLE = "This person isn't available for calls right now."
 
 
 async def may_call(db: AsyncSession, caller: User, receiver: User) -> bool:
@@ -237,6 +239,11 @@ async def process_call_signal(user_id: str, frame_type: str, data: dict) -> dict
                 receiver = await find_user(db, receiver_id)
                 if not receiver:
                     raise CallError("This number isn't on Flick.", 404)
+                if caller and await blocks.has_blocked(db, caller.id, receiver.id):
+                    raise CallError(blocks.CALL_BLOCKED_BY_ME, 403)
+                if caller and await blocks.has_blocked(db, receiver.id, caller.id):
+                    # Like WhatsApp: the call just isn't answered (no ring, no missed call there)
+                    raise CallError(CALL_UNAVAILABLE, 403)
                 if not caller or not await may_call(db, caller, receiver):
                     raise CallError(CALL_NOT_ALLOWED, 403)
         card = caller_card(caller, user_id)

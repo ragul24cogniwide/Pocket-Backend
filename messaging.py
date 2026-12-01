@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import WebSocket
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from database import async_session_factory
 from identity import id_forms
 from models import Message, MessageStatus, User
 from notifications import chat_thread_key, send_clear_notification, send_push_notification
+import blocks
 import devices
 import groups
 from schemas import MAX_MESSAGE_CHARS
@@ -47,7 +48,12 @@ async def flush_offline_messages(user_id: str) -> None:
     async with async_session_factory() as db:
         stmt = (
             select(Message)
-            .where(Message.receiver_id == user_id, Message.status == "SENT")
+            .where(
+                Message.receiver_id == user_id,
+                Message.status == "SENT",
+                # Not messages hidden for this person (from someone they blocked: blocks.py)
+                ~func.coalesce(Message.hidden_for_receiver, false()),
+            )
             .order_by(Message.timestamp.asc())
         )
         result = await db.execute(stmt)
@@ -333,7 +339,13 @@ async def send_direct_message(
             receiver_id = alt.id
             users[receiver_id] = alt
 
-        is_rec_online = await manager.is_user_online(receiver_id)
+        # Blocking (blocks.py): the sender can't write to someone they blocked; a message to someone
+        # who blocked the sender is kept for the sender only (one tick) and goes nowhere else.
+        if await blocks.has_blocked(db, sender_id, receiver_id):
+            raise SendError(403, blocks.BLOCKED_BY_ME)
+        silenced = await blocks.has_blocked(db, receiver_id, sender_id)
+
+        is_rec_online = (not silenced) and await manager.is_user_online(receiver_id)
         now = datetime.now(timezone.utc)
         extra = {}
         if reply_to:
@@ -350,6 +362,7 @@ async def send_direct_message(
             delivered_at=now if is_rec_online else None,
             client_msg_id=client_msg_id,
             receipt_hidden=not receipts_shared(users.get(sender_id), users.get(receiver_id)),
+            hidden_for_receiver=True if silenced else False,
         )
         db.add(new_msg)
         try:
@@ -372,7 +385,8 @@ async def send_direct_message(
 
         try:
             await record_conversation_change(db, user_id=sender_id, peer_id=receiver_id, action="updated")
-            await record_conversation_change(db, user_id=receiver_id, peer_id=sender_id, action="updated")
+            if not silenced:
+                await record_conversation_change(db, user_id=receiver_id, peer_id=sender_id, action="updated")
             await db.commit()
         except Exception as sync_err:
             logger.warning("Failed to record conversation change for send: %s", sync_err)
@@ -380,11 +394,15 @@ async def send_direct_message(
     # Which devices have to get it (devices.py, watch mode). Before anything is sent, so a quick
     # confirmation always finds its row; the device it was sent from isn't one of them.
     await devices.expect_deliveries(
-        message_dict["message_id"], stored_at, [receiver_id], sender_id, sender_device_id
+        message_dict["message_id"], stored_at, [] if silenced else [receiver_id], sender_id, sender_device_id
     )
 
-    await manager.send_personal_message(receiver_id, {"type": "chat_message", "data": message_dict})
     # The sender's other devices (phone / browsers) show it as sent too
+    if silenced:
+        await manager.send_to_my_devices(sender_id, {"type": "message_sent_sync", "data": message_dict}, exclude=exclude_ws)
+        return SendResult(message_dict, duplicate=False)
+
+    await manager.send_personal_message(receiver_id, {"type": "chat_message", "data": message_dict})
     await manager.send_to_my_devices(sender_id, {"type": "message_sent_sync", "data": message_dict}, exclude=exclude_ws)
 
     # Push notification so background / closed devices get a tray alert
@@ -452,6 +470,7 @@ async def mark_messages_delivered(user_id: str, message_ids: list) -> int:
                 select(Message.id, Message.sender_id).where(
                     Message.receiver_id.in_(mine),
                     Message.status == MessageStatus.SENT,
+                    ~func.coalesce(Message.hidden_for_receiver, false()),
                     or_(
                         Message.id.in_(ids),
                         *[and_(Message.sender_id == sender, Message.timestamp <= ts) for sender, ts in newest],

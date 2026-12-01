@@ -9,7 +9,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, or_, select, delete, update
+from sqlalchemy import and_, desc, false, func, or_, select, delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity import id_forms
@@ -27,6 +27,15 @@ GROUP_ID_PREFIX = "grp_"
 
 def is_group_id(value) -> bool:
     return isinstance(value, str) and value.startswith(GROUP_ID_PREFIX)
+
+
+def visible_to(my_ids) -> Any:
+    """Messages this person can see: not "deleted for me", and not from someone they blocked
+    (stored hidden for them: blocks.py). COALESCE: rows from before these columns existed are NULL."""
+    return ~or_(
+        and_(Message.sender_id.in_(my_ids), func.coalesce(Message.hidden_for_sender, false())),
+        and_(Message.receiver_id.in_(my_ids), func.coalesce(Message.hidden_for_receiver, false())),
+    )
 
 
 def group_initials(name: str) -> str:
@@ -170,7 +179,8 @@ async def _build_snapshot(db: AsyncSession, user_id: str, peer_id: str, version:
             or_(
                 Message.sender_id.in_(cur_ids) & Message.receiver_id.in_(u_ids),
                 Message.sender_id.in_(u_ids) & Message.receiver_id.in_(cur_ids),
-            )
+            ),
+            visible_to(cur_ids),
         )
         .order_by(desc(Message.timestamp))
         .limit(1)
@@ -183,6 +193,7 @@ async def _build_snapshot(db: AsyncSession, user_id: str, peer_id: str, version:
         Message.sender_id.in_(u_ids),
         Message.receiver_id.in_(cur_ids),
         Message.status != "READ",
+        visible_to(cur_ids),
     )
     unread_res = await db.execute(unread_stmt)
     unread_count = unread_res.scalar_one() or 0
@@ -354,7 +365,8 @@ async def build_all_conversations_for_user(
     my_ids = {i for i in (current_user.id, current_user.phone_number) if i}
     pair_rows = await db.execute(
         select(Message.sender_id, Message.receiver_id).where(
-            or_(Message.sender_id.in_(my_ids), Message.receiver_id.in_(my_ids))
+            or_(Message.sender_id.in_(my_ids), Message.receiver_id.in_(my_ids)),
+            visible_to(my_ids),
         )
     )
     peer_ids = {p for row in pair_rows.all() for p in row if p and p not in my_ids and p != OLD_AGENT_ID}

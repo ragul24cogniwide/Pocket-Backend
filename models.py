@@ -806,3 +806,48 @@ class Couple(Base):
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
     paired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserBlock(Base):
+    """
+    `blocker_id` blocked `blocked_id` (blocks.py). Like WhatsApp: the blocked person's messages,
+    calls and typing never reach the blocker (their messages stay one-tick on their side, and don't
+    arrive later after an unblock), and the blocker can't message or call them until they unblock.
+    Groups they share are not affected.
+    """
+    __tablename__ = "user_blocks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    blocker_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    blocked_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    __table_args__ = (UniqueConstraint("blocker_id", "blocked_id", name="uq_user_block"),)
+
+
+class AbuseReport(Base):
+    """
+    Someone reported a person or a group (blocks.py; Google Play requires a way to report). The last
+    messages of that chat are copied in (`evidence`, JSON) so they can be reviewed even if they're
+    deleted later. Reviewed with the admin key: GET /api/admin/reports.
+    status: open | reviewed
+    """
+    __tablename__ = "abuse_reports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    reporter_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    reported_user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    group_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str] = mapped_column(String(40), nullable=False)
+    details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    evidence: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True
+    )

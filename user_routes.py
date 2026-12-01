@@ -28,6 +28,7 @@ from schemas import (
 from sync_service import (
     OLD_AGENT_ID,
     get_conversation_sync_page,
+    visible_to,
 )
 from fastapi import APIRouter
 from core import (
@@ -135,7 +136,8 @@ async def list_available_contacts(
                 or_(
                     Message.sender_id.in_(cur_ids) & Message.receiver_id.in_(u_ids),
                     Message.sender_id.in_(u_ids) & Message.receiver_id.in_(cur_ids),
-                )
+                ),
+                visible_to(cur_ids),
             )
             .order_by(desc(Message.timestamp))
             .limit(1)
@@ -148,6 +150,7 @@ async def list_available_contacts(
             Message.sender_id.in_(u_ids),
             Message.receiver_id.in_(cur_ids),
             Message.status != "READ",
+            visible_to(cur_ids),
         )
         unread_res = await db.execute(unread_stmt)
         unread_count = unread_res.scalar_one() or 0
