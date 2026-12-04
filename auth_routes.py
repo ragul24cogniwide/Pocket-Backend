@@ -228,6 +228,19 @@ async def verify_otp(payload: VerifyOtpRequest, db: AsyncSession = Depends(get_d
     )
 
 
+@router.post("/api/auth/refresh")
+async def refresh_token(current_user: User = Depends(get_phone_user)):
+    """A fresh token for the phone app, from a token that still works. The app asks for one every
+    few days while it's used, so it never reaches the expiry and is never signed out on its own.
+    A revoked token (logged out: token_version) can't be renewed; neither can a browser's."""
+    token = create_access_token(
+        user_id=current_user.id,
+        phone_number=current_user.phone_number,
+        token_version=current_user.token_version or 0,
+    )
+    return {"access_token": token, "token_type": "bearer"}
+
+
 @router.post("/api/auth/logout")
 async def logout(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Signs out: revokes this account's tokens and detaches the push token from the phone."""

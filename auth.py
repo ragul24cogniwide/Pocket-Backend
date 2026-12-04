@@ -27,7 +27,10 @@ if not JWT_SECRET_KEY:
         "and add it to the environment (.env locally, the Render dashboard in production)."
     )
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "30"))
+# The phone app renews its token while it's used (POST /api/auth/refresh), so a phone stays signed
+# in like WhatsApp: only "Log out", a new login elsewhere revoking it (token_version) or a year
+# without opening the app ends it.
+ACCESS_TOKEN_EXPIRE_DAYS = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "365"))
 # Linked browsers (Flick Web): signed out after this many days without use, like WhatsApp Web
 WEB_SESSION_IDLE_DAYS = int(os.getenv("WEB_SESSION_IDLE_DAYS", "14"))
 WEB_TOKEN_EXPIRE_DAYS = 30

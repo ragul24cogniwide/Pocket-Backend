@@ -136,3 +136,24 @@ def test_websocket_chat_between_two_people(client):
 
     history = client.get(f"/api/messages/{BOB}", headers=_h(a)).json()
     assert [m["content"] for m in history].count("live hi") == 1
+
+
+def test_phone_token_is_renewed_and_lasts_a_year_but_logout_still_ends_it(client):
+    """The phone stays signed in (the app renews its token while used); "Log out" still revokes."""
+    from jose import jwt
+    from auth import JWT_ALGORITHM, JWT_SECRET_KEY
+
+    phone = "+919800000077"
+    old = _login(client, phone)
+    r = client.post("/api/auth/refresh", headers=_h(old))
+    assert r.status_code == 200, r.text
+    new = r.json()["access_token"]
+    claims = jwt.decode(new, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+    assert claims["exp"] - claims["iat"] >= 360 * 86400  # about a year, not 30 days
+    assert client.get("/api/auth/me", headers=_h(new)).status_code == 200
+
+    # Logged out: neither token works, and neither can be renewed
+    assert client.post("/api/auth/logout", headers=_h(new)).status_code == 200
+    assert client.post("/api/auth/refresh", headers=_h(new)).status_code == 401
+    assert client.post("/api/auth/refresh", headers=_h(old)).status_code == 401
+    assert client.post("/api/auth/refresh").status_code == 401

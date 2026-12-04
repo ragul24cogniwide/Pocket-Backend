@@ -97,6 +97,12 @@ if R2_BUCKET and _r2_endpoint and _env("R2_ACCESS_KEY_ID") and _env("R2_SECRET_A
                 # Cloudflare's recommended settings for current boto3 versions
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
+                # Some S3-compatible services want one style of bucket address: R2_ADDRESSING_STYLE
+                # = "virtual" (bucket.host/key, e.g. Railway Buckets) or "path" (host/bucket/key).
+                # Not set: boto3 decides (what Cloudflare R2 has always used here).
+                s3={"addressing_style": _env("R2_ADDRESSING_STYLE").lower()}
+                if _env("R2_ADDRESSING_STYLE").lower() in ("virtual", "path")
+                else None,
             ),
         )
         logger.info("Media files are stored in R2 bucket %s", R2_BUCKET)
